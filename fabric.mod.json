@@ -1,0 +1,10 @@
+{
+  "schemaVersion": 1,
+  "id": "coinhud",
+  "version": "1.0.0",
+  "name": "HolyWorld Мод (неофициальный)",
+  "environment": "client",
+  "mixins": ["coinhud.mixins.json"],
+  "entrypoints": { "client": ["ru.coinhud.CoinHud"] },
+  "depends": { "minecraft": "1.21.11", "fabricloader": ">=0.18.1", "fabric-api": "*" }
+}
