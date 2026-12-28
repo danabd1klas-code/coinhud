@@ -1,6 +1,8 @@
 package ru.coinhud;
 
 import net.fabricmc.api.ClientModInitializer;
+import net.fabricmc.fabric.api.client.item.v1.ItemTooltipCallback;
+import net.fabricmc.fabric.api.event.player.AttackEntityCallback;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.fabricmc.fabric.api.client.message.v1.ClientReceiveMessageEvents;
 import net.fabricmc.fabric.api.client.keybinding.v1.KeyBindingHelper;
@@ -24,8 +26,11 @@ import net.minecraft.entity.player.PlayerInventory;
 import net.minecraft.item.Item;
 import net.minecraft.item.ItemStack;
 import net.minecraft.item.Items;
+import net.minecraft.particle.ParticleTypes;
 import net.minecraft.screen.slot.Slot;
 import net.minecraft.text.Text;
+import net.minecraft.util.ActionResult;
+import net.minecraft.util.Formatting;
 import net.minecraft.util.Identifier;
 import org.lwjgl.glfw.GLFW;
 import org.slf4j.Logger;
@@ -62,10 +67,13 @@ public class CoinHud implements ClientModInitializer {
     private static final int[] HIT_COLORS = {0xB2FF0000, 0x802050FF, 0x8020E040, 0x809030FF, 0x80FF60B0,
             0x80FFFFFF, 0x80FFE000};
     static int hit = 0;
+    static boolean neon = true;
     private static NativeImageBackedTexture hitTexture;
     private static final Pattern COORDS =
             Pattern.compile("(-?\\d{1,6})[ ,;]+(-?\\d{1,4})[ ,;]+(-?\\d{1,6})");
     static int[] mark;
+    private static final Pattern NUMBER = Pattern.compile("\\d[\\d ,.\u00a0]*");
+    private static final Pattern PRICE = Pattern.compile("(?:цена|стоимость)[^0-9]*(\\d[\\d ,.\u00a0]*)");
     private static final Map<Item, double[]> started = new HashMap<>();
     private static String rate = "/exchange";
     private static String time = "";
@@ -74,6 +82,15 @@ public class CoinHud implements ClientModInitializer {
     @Override
     public void onInitializeClient() {
         load();
+
+        ItemTooltipCallback.EVENT.register((stack, tooltipContext, type, lines) -> addCoinPrice(lines));
+
+        AttackEntityCallback.EVENT.register((player, world, hand, entity, result) -> {
+            if (neon && world.isClient()) {
+                MinecraftClient.getInstance().particleManager.addEmitter(entity, ParticleTypes.END_ROD);
+            }
+            return ActionResult.PASS;
+        });
 
         ClientReceiveMessageEvents.GAME.register((message, overlay) -> {
             String text = message.getString();
@@ -158,7 +175,13 @@ public class CoinHud implements ClientModInitializer {
         int left = Math.max(0, Math.min(x, context.getScaledWindowWidth() - width()));
         int top = Math.max(0, Math.min(y, context.getScaledWindowHeight() - HEIGHT));
         int middle = left + width() / 2;
-        context.fill(left, top, left + width(), top + HEIGHT, 0x90000000);
+        context.fill(left, top, left + width(), top + HEIGHT, neon ? 0xC0100820 : 0x90000000);
+        if (neon) {
+            context.fillGradient(left, top, left + 1, top + HEIGHT, 0xFF00F0FF, 0xFFB060FF);
+            context.fillGradient(left + width() - 1, top, left + width(), top + HEIGHT, 0xFF00F0FF, 0xFFB060FF);
+            context.fill(left, top, left + width(), top + 1, 0xFF00F0FF);
+            context.fill(left, top + HEIGHT - 1, left + width(), top + HEIGHT, 0xFFB060FF);
+        }
         context.drawCenteredTextWithShadow(font, "Коин", middle, top + 4, 0xFFFFD700);
         context.drawCenteredTextWithShadow(font, rate, middle, top + 15, 0xFFFFFFFF);
         context.drawCenteredTextWithShadow(font, time, middle, top + 26, 0xFFAAAAAA);
@@ -189,9 +212,43 @@ public class CoinHud implements ClientModInitializer {
         hitTexture.upload();
     }
 
+    /** Делит цену лота на курс (монет за один коин). */
+    private static void addCoinPrice(List<Text> lines) {
+        for (Text line : lines) {
+            Matcher price = PRICE.matcher(line.getString().toLowerCase(Locale.ROOT));
+            if (!price.find()) continue;
+            double money = number(price.group(1));
+            double perCoin = 0;
+            Matcher part = NUMBER.matcher(rate);
+            while (part.find()) perCoin = Math.max(perCoin, number(part.group()));
+            lines.add(Text.literal(perCoin > 0
+                    ? String.format("≈ %.2f коинов", money / perCoin)
+                    : "Коины: сначала открой /exchange").formatted(Formatting.GOLD));
+            return;
+        }
+    }
+
+    private static double number(String text) {
+        String digits = text.replaceAll("[\\s\u00a0,]+", "");
+        if (digits.matches("\\d{1,3}(\\.\\d{3})+")) digits = digits.replace(".", "");
+        try {
+            return Double.parseDouble(digits);
+        } catch (NumberFormatException e) {
+            return 0;
+        }
+    }
+
     private static void drawExtras(DrawContext context) {
         MinecraftClient client = MinecraftClient.getInstance();
         if (client.player == null) return;
+        if (neon && client.currentScreen == null && client.options.getPerspective().isFirstPerson()) {
+            int cx = context.getScaledWindowWidth() / 2;
+            int cy = context.getScaledWindowHeight() / 2;
+            context.fill(cx - 8, cy, cx - 5, cy + 1, 0xFF00F0FF);
+            context.fill(cx + 6, cy, cx + 9, cy + 1, 0xFF00F0FF);
+            context.fill(cx, cy - 8, cx + 1, cy - 5, 0xFFB060FF);
+            context.fill(cx, cy + 6, cx + 1, cy + 9, 0xFFB060FF);
+        }
         if (mark != null) {
             double dx = mark[0] - client.player.getX();
             double dz = mark[1] - client.player.getZ();
@@ -241,6 +298,7 @@ public class CoinHud implements ClientModInitializer {
             showCooldowns = Boolean.parseBoolean(parts[3]);
             showCompass = Boolean.parseBoolean(parts[4]);
             hit = Math.floorMod(Integer.parseInt(parts[5]), HIT_NAMES.length);
+            neon = Boolean.parseBoolean(parts[6]);
         } catch (IOException | RuntimeException ignored) {
             // первый запуск: позиция по умолчанию
         }
@@ -248,7 +306,7 @@ public class CoinHud implements ClientModInitializer {
 
     static void save() {
         try {
-            Files.writeString(CONFIG, x + " " + y + " " + sky + " " + showCooldowns + " " + showCompass + " " + hit);
+            Files.writeString(CONFIG, x + " " + y + " " + sky + " " + showCooldowns + " " + showCompass + " " + hit + " " + neon);
         } catch (IOException e) {
             LOG.warn("Не удалось сохранить позицию", e);
         }
@@ -272,6 +330,7 @@ public class CoinHud implements ClientModInitializer {
                 paintHit();
             });
             toggle(0, 2, () -> mark == null ? "Метки нет" : "Убрать метку", () -> mark = null);
+            toggle(1, 2, () -> "Неон-стиль: " + onOff(neon), () -> neon = !neon);
         }
 
         private void toggle(int column, int row, Supplier<String> label, Runnable action) {
