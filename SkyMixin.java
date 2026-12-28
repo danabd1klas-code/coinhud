@@ -17,6 +17,5 @@ public class SkyMixin {
                                SkyRenderState state, CallbackInfo info) {
         int color = CoinHud.skyColor();
         if (color >= 0) state.skyColor = 0xFF000000 | color;
-        if (CoinHud.brightStars()) state.starBrightness = 1.0f;
     }
 }
